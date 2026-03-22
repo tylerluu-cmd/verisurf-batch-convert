@@ -6,8 +6,7 @@ For each CATIA file:
   2. Save as STEP (.stp)
   3. Open new empty file
   4. Run Validate (compare STEP check vs CATIA source)
-  5. Screenshot the result
-  6. Move to next file
+  5. Move to next file
 
 Prerequisites:
   - Verisurf running with TCP API enabled (port 33666)
@@ -22,9 +21,7 @@ import socket
 import time
 import os
 import subprocess
-import shutil
 import sys
-import re
 from pathlib import Path
 
 # ============================================================
@@ -80,20 +77,6 @@ Start-Sleep -Milliseconds 50
     subprocess.run(['powershell', '-command', ps_script],
                    capture_output=True, timeout=5)
     time.sleep(0.3)
-
-
-def set_clipboard(text):
-    """Set Windows clipboard text."""
-    subprocess.run(['powershell', '-command', f'Set-Clipboard -Value "{text}"'],
-                   capture_output=True, timeout=5)
-    time.sleep(0.2)
-
-
-def tab(n=1):
-    """Press Tab n times."""
-    for _ in range(n):
-        send_keys("{TAB}")
-        time.sleep(0.2)
 
 
 def enter():
@@ -199,25 +182,14 @@ $wsh.SendKeys('n')
         resp = self.send('<command_passthrough category="VS_TOOLS" command="m_Validate" />', wait=wait)
         return self.is_success(resp)
 
-    def screenshot(self, wait=5):
-        resp = self.send("<screenshot />", wait=wait)
-        match = re.search(r'[A-Za-z]:\\[^<>"]+\.png', resp, re.IGNORECASE)
-        if match:
-            return match.group(0)
-        return None
-
-    def set_view(self):
-        self.send("<cadview_iso />", wait=0.2)
-        self.send("<cadview_shaded />", wait=0.2)
-        self.send("<cadview_fitscreen />", wait=0.5)
 
 
 # ============================================================
 # Main Batch Workflow
 # ============================================================
 
-def process_file(api, catia_path, step_path, screenshot_dir):
-    """Process one CATIA file: convert to STEP, validate, screenshot."""
+def process_file(api, catia_path, step_path):
+    """Process one CATIA file: convert to STEP, then validate."""
     basename = os.path.splitext(os.path.basename(catia_path))[0]
 
     # Step 1: Open CATIA file (dismiss "Save changes?" if it appears)
@@ -225,17 +197,8 @@ def process_file(api, catia_path, step_path, screenshot_dir):
     if not api.file_open(catia_path, dismiss_save=True):
         return False, "Could not open CATIA file"
 
-    # Step 2: Screenshot the CATIA model
-    print("\n  Step 2: Screenshot CATIA model...")
-    api.set_view()
-    png = api.screenshot()
-    if png and os.path.exists(png):
-        dst = os.path.join(screenshot_dir, f"{basename}_01_CATIA.png")
-        shutil.copy2(png, dst)
-        print(f"  [OK] Saved: {dst}")
-
-    # Step 3: Save as STEP
-    print("\n  Step 3: Saving as STEP...")
+    # Step 2: Save as STEP
+    print("\n  Step 2: Saving as STEP...")
     api.file_save(step_path)
     if os.path.exists(step_path):
         size_kb = os.path.getsize(step_path) / 1024
@@ -243,28 +206,28 @@ def process_file(api, catia_path, step_path, screenshot_dir):
     else:
         return False, "STEP file was not created"
 
-    # Step 4: Open new empty file (triggers "Save changes?" dialog)
-    print("\n  Step 4: Opening new file...")
+    # Step 3: Open new empty file (triggers "Save changes?" dialog)
+    print("\n  Step 3: Opening new file...")
     api.new_file(wait=2)
     time.sleep(1)
 
-    # Step 5: Click on Verisurf and press N to dismiss "Save changes?"
-    print("  Step 5: Dismissing save prompt (click + N)...")
+    # Step 4: Click on Verisurf and press N to dismiss "Save changes?"
+    print("  Step 4: Dismissing save prompt (click + N)...")
     focus()
     time.sleep(0.5)
     press_n()
     time.sleep(2)
 
-    # Step 6: Open Validate dialog
-    print("\n  Step 6: Opening Validate dialog...")
+    # Step 5: Open Validate dialog
+    print("\n  Step 5: Opening Validate dialog...")
     api.open_validate(wait=3)
     time.sleep(1)
 
-    # Steps 7-9: Fill Validate dialog and start validation
+    # Steps 6-8: Fill Validate dialog and start validation
     # Done in ONE PowerShell call so focus never leaves Verisurf
-    print("  Step 7: Setting Check file (STEP)...")
-    print("  Step 8: Setting Source file (CATIA)...")
-    print(f"  Step 9: Starting validation (waiting {VALIDATE_WAIT}s)...")
+    print("  Step 6: Setting Check file (STEP)...")
+    print("  Step 7: Setting Source file (CATIA)...")
+    print(f"  Step 8: Starting validation (waiting {VALIDATE_WAIT}s)...")
 
     # Escape backslashes and quotes for PowerShell
     step_escaped = step_path.replace("'", "''")
@@ -334,8 +297,8 @@ $wsh.SendKeys('{{ENTER}}')
     subprocess.run(['powershell', '-command', ps_script],
                    capture_output=True, timeout=30)
 
-    # Step 10: Wait for validation to finish
-    print(f"  Step 10: Waiting {VALIDATE_WAIT}s for validation to complete...")
+    # Step 9: Wait for validation to finish
+    print(f"  Step 9: Waiting {VALIDATE_WAIT}s for validation to complete...")
     for sec in range(VALIDATE_WAIT):
         time.sleep(1)
         if (sec + 1) % 10 == 0:
@@ -353,15 +316,6 @@ $wsh.SendKeys('{ENTER}')
     subprocess.run(['powershell', '-command', ps_dismiss],
                    capture_output=True, timeout=10)
     time.sleep(2)
-
-    # Step 11: Screenshot the validation result
-    print("\n  Step 11: Screenshot validation result...")
-    api.set_view()
-    png = api.screenshot()
-    if png and os.path.exists(png):
-        dst = os.path.join(screenshot_dir, f"{basename}_02_VALIDATED.png")
-        shutil.copy2(png, dst)
-        print(f"  [OK] Saved: {dst}")
 
     return True, step_path
 
@@ -391,9 +345,7 @@ def main():
     # Create output folders
     os.makedirs(output_folder, exist_ok=True)
     step_dir = os.path.join(output_folder, "STEP_Files")
-    screenshot_dir = os.path.join(output_folder, "Screenshots")
     os.makedirs(step_dir, exist_ok=True)
-    os.makedirs(screenshot_dir, exist_ok=True)
 
     # Find CATIA files (recursively searches subfolders)
     catia_files = []
@@ -440,7 +392,7 @@ def main():
             print(f"  [{i}/{len(catia_files)}] {os.path.basename(catia_path)}")
             print(f"{'='*60}")
 
-            ok, detail = process_file(api, catia_path, step_path, screenshot_dir)
+            ok, detail = process_file(api, catia_path, step_path)
             status = "OK" if ok else "FAIL"
             results.append((basename, status, detail))
             print(f"\n  [{status}] {basename}")
@@ -461,7 +413,6 @@ def main():
     failed = sum(1 for _, s, _ in results if s == "FAIL")
     print(f"  Passed: {passed}  Failed: {failed}  Total: {len(results)}")
     print(f"  STEP files:   {step_dir}")
-    print(f"  Screenshots:  {screenshot_dir}")
 
     # Save summary
     summary = os.path.join(output_folder, "summary.txt")
